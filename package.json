@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.112.4",
     "@vercel/analytics": "^1.6.1",
     "groq-sdk": "^0.37.0",
     "html2canvas": "^1.4.1",

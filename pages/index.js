@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
+import { supabase } from "../lib/supabase";
+import Auth from "../components/Auth";
 
 // ── TYPEWRITER ────────────────────────────────────────────────────────────────
 function TypewriterHero() {
@@ -32,7 +34,7 @@ function TypewriterHero() {
   return (
     <h1 style={{ fontSize: "clamp(72px, 13vw, 120px)", fontWeight: "700", fontFamily: "'Playfair Display', serif", lineHeight: 1.05, marginBottom: "16px", minHeight: "1.2em" }}>
       <span style={{ color: "#1a5276" }}>{docPart}</span>
-      <span style={{ color: "#0a0a0a" }}>{matePart}</span>
+      <span style={{ color: "#0A0A0A" }}>{matePart}</span>
       <span style={{ borderRight: "5px solid #1a5276", marginLeft: "3px", animation: "cursorBlink 1s step-end infinite" }}></span>
     </h1>
   );
@@ -99,7 +101,7 @@ function MedicalReport({ report, specialist, symptoms, onBack }) {
     setExporting(true);
     try {
       const html2canvas = (await import("html2canvas")).default;
-      const canvas = await html2canvas(reportRef.current, { backgroundColor: "#FFFFFF", scale: 2, useCORS: true });
+      const canvas = await html2canvas(reportRef.current, { backgroundColor: "#FFFFFF", scale: 2, useCORS: true, windowWidth: 800, width: reportRef.current.scrollWidth < 700 ? undefined : 800 });
       const url = canvas.toDataURL("image/png");
       const a = document.createElement("a");
       a.href = url;
@@ -212,8 +214,9 @@ function MedicalReport({ report, specialist, symptoms, onBack }) {
 }
 
 // ── THERAPIST CHAT ────────────────────────────────────────────────────────────
-function TherapistChat({ onBack }) {
+function TherapistChat({ onBack, userId }) {
   const [messages, setMessages] = useState([{ role: "assistant", content: "Hello, I'm here for you. This is a safe, judgment-free space. How are you feeling today? What's on your mind?" }]);
+  const [sessionId, setSessionId] = useState(null);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const bottomRef = useRef(null);
@@ -232,11 +235,12 @@ function TherapistChat({ onBack }) {
       const res = await fetch("/api/diagnose", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isTherapist: true, messages: updated })
+        body: JSON.stringify({ isTherapist: true, messages: updated, userId, sessionId })
       });
       const data = await res.json();
       if (data.error) throw new Error(data.error);
       setMessages(prev => [...prev, { role: "assistant", content: data.reply }]);
+      if (data.sessionId) setSessionId(data.sessionId);
     } catch (e) {
       setMessages(prev => [...prev, { role: "assistant", content: "I'm sorry, something went wrong. Please try again." }]);
     } finally { setLoading(false); }
@@ -333,7 +337,7 @@ function SpecialistSelection({ onSelect }) {
 }
 
 // ── SYMPTOM INPUT ─────────────────────────────────────────────────────────────
-function SymptomInput({ specialist, onSubmit, onBack, loading }) {
+function SymptomInput({ specialist, onSubmit, onBack, loading, error, onClearError }) {
   const [symptoms, setSymptoms] = useState("");
   const spec = SPECIALISTS.find(s => s.id === specialist);
 
@@ -371,9 +375,83 @@ function SymptomInput({ specialist, onSubmit, onBack, loading }) {
         </div>
       </div>
 
-      <div style={{ background: "#fff8f0", border: "1px solid #f0a500", borderRadius: "10px", padding: "14px 18px" }}>
+      <div style={{ background: "#fff8f0", border: "1px solid #f0a500", borderRadius: "10px", padding: "14px 18px", marginBottom: error ? "16px" : "0" }}>
         <p style={{ fontSize: "11px", color: "#888", fontFamily: "monospace", letterSpacing: "0.5px", margin: 0 }}>⚠️ THIS IS AN AI ASSISTANT — NOT A REAL DOCTOR. ALWAYS CONSULT A QUALIFIED PHYSICIAN.</p>
       </div>
+
+      {error && (
+        <div style={{ background: "#f0f8ff", border: "2px solid #1a5276", borderRadius: "12px", padding: "18px", marginTop: "16px" }}>
+          <div style={{ fontSize: "10px", letterSpacing: "3px", color: "#1a5276", fontFamily: "monospace", marginBottom: "8px", fontWeight: "600" }}>SPECIALIST REFERRAL</div>
+          <p style={{ fontSize: "14px", color: "#333", lineHeight: 1.7, fontFamily: "'Lora', serif", marginBottom: "14px" }}>{error.replace("⚕️ ", "")}</p>
+          <button onClick={onClearError} style={{
+            background: "#1a5276", border: "none", color: "#FFFFFF",
+            borderRadius: "8px", padding: "10px 20px", cursor: "pointer",
+            fontSize: "11px", letterSpacing: "2px", fontFamily: "monospace"
+          }}>← SELECT CORRECT SPECIALIST</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── HISTORY ────────────────────────────────────────────────────────────────────
+function HistoryScreen({ userId, onBack, onOpenReport }) {
+  const [cases, setCases] = useState([]);
+  const [sessions, setSessions] = useState([]);
+  const [tab, setTab] = useState("reports");
+  const [loading, setLoading] = useState(true);
+  const [openSession, setOpenSession] = useState(null);
+
+  useEffect(() => {
+    if (!userId) return;
+    (async () => {
+      const { data: c } = await supabase.from("medical_cases").select("*").eq("user_id", userId).order("created_at", { ascending: false });
+      const { data: s } = await supabase.from("therapy_sessions").select("*").eq("user_id", userId).order("created_at", { ascending: false });
+      setCases(c || []); setSessions(s || []); setLoading(false);
+    })();
+  }, [userId]);
+
+  return (
+    <div style={{ maxWidth: "680px", margin: "0 auto", padding: "30px clamp(12px,4vw,20px) 100px" }}>
+      <button onClick={onBack} style={{ background: "transparent", border: "1.5px solid #DDD", color: "#888", borderRadius: "8px", padding: "8px 16px", cursor: "pointer", fontSize: "13px", fontFamily: "monospace", marginBottom: "20px" }}>← BACK</button>
+      <h2 style={{ fontSize: "clamp(22px,5vw,28px)", fontFamily: "'Playfair Display', serif", marginBottom: "16px" }}>My Sessions</h2>
+      <div style={{ display: "flex", gap: "10px", marginBottom: "20px" }}>
+        <button onClick={() => setTab("reports")} style={{ padding: "8px 16px", borderRadius: "8px", border: "1.5px solid " + (tab === "reports" ? "#1a5276" : "#EEE"), background: tab === "reports" ? "#1a5276" : "#FFF", color: tab === "reports" ? "#FFF" : "#888", fontSize: "12px", fontFamily: "monospace", cursor: "pointer" }}>REPORTS ({cases.length})</button>
+        <button onClick={() => setTab("therapy")} style={{ padding: "8px 16px", borderRadius: "8px", border: "1.5px solid " + (tab === "therapy" ? "#1a5276" : "#EEE"), background: tab === "therapy" ? "#1a5276" : "#FFF", color: tab === "therapy" ? "#FFF" : "#888", fontSize: "12px", fontFamily: "monospace", cursor: "pointer" }}>THERAPY ({sessions.length})</button>
+      </div>
+      {loading && <p style={{ fontSize: "13px", color: "#888", fontFamily: "monospace" }}>Loading...</p>}
+      {!loading && tab === "reports" && cases.length === 0 && <p style={{ fontSize: "14px", color: "#888", fontFamily: "'Lora', serif" }}>No reports yet.</p>}
+      {!loading && tab === "reports" && cases.map(c => (
+        <div key={c.id} style={{ background: "#FFF", border: "1.5px solid #EEE", borderRadius: "12px", padding: "16px", marginBottom: "10px", position: "relative" }}>
+          <div onClick={() => onOpenReport(c)} style={{ cursor: "pointer" }}>
+            <div style={{ fontSize: "11px", color: "#1a5276", fontFamily: "monospace", marginBottom: "4px" }}>{c.specialist?.toUpperCase()}</div>
+            <div style={{ fontSize: "13px", color: "#333", fontFamily: "'Lora', serif", marginBottom: "6px" }}>{c.symptoms?.slice(0, 90)}...</div>
+            <div style={{ fontSize: "10px", color: "#AAA", fontFamily: "monospace" }}>{new Date(c.created_at).toLocaleDateString()}</div>
+          </div>
+          <button onClick={async () => { await supabase.from("medical_cases").delete().eq("id", c.id); setCases(cases.filter(x => x.id !== c.id)); }}
+            style={{ position: "absolute", top: "14px", right: "14px", background: "transparent", border: "1px solid #f0a0a0", color: "#c0392b", borderRadius: "6px", padding: "4px 10px", fontSize: "10px", fontFamily: "monospace", cursor: "pointer" }}>DELETE</button>
+        </div>
+      ))}
+      {!loading && tab === "therapy" && sessions.length === 0 && <p style={{ fontSize: "14px", color: "#888", fontFamily: "'Lora', serif" }}>No therapy sessions yet.</p>}
+      {!loading && tab === "therapy" && sessions.map(s => (
+        <div key={s.id} style={{ background: "#FFF", border: "1.5px solid #EEE", borderRadius: "12px", padding: "16px", marginBottom: "10px", position: "relative" }}>
+          <div onClick={() => setOpenSession(openSession === s.id ? null : s.id)} style={{ cursor: "pointer" }}>
+            <div style={{ fontSize: "13px", color: "#333", fontFamily: "'Lora', serif", fontStyle: "italic", marginBottom: "6px", paddingRight: "70px" }}>{s.summary || "(no summary yet)"}</div>
+            <div style={{ fontSize: "10px", color: "#AAA", fontFamily: "monospace" }}>{new Date(s.created_at).toLocaleDateString()} · {openSession === s.id ? "▲ hide chat" : "▼ view chat"}</div>
+          </div>
+          <button onClick={async () => { await supabase.from("therapy_sessions").delete().eq("id", s.id); setSessions(sessions.filter(x => x.id !== s.id)); }}
+            style={{ position: "absolute", top: "14px", right: "14px", background: "transparent", border: "1px solid #f0a0a0", color: "#c0392b", borderRadius: "6px", padding: "4px 10px", fontSize: "10px", fontFamily: "monospace", cursor: "pointer" }}>DELETE</button>
+          {openSession === s.id && (
+            <div style={{ marginTop: "12px", borderTop: "1px solid #EEE", paddingTop: "12px" }}>
+              {(s.messages || []).map((m, i) => (
+                <div key={i} style={{ marginBottom: "8px", textAlign: m.role === "user" ? "right" : "left" }}>
+                  <span style={{ display: "inline-block", background: m.role === "user" ? "#1a5276" : "#F5F5F5", color: m.role === "user" ? "#FFF" : "#333", padding: "8px 12px", borderRadius: "10px", fontSize: "12px", fontFamily: "'Lora', serif", maxWidth: "85%" }}>{m.content}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -386,8 +464,15 @@ export default function DocMate() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [mounted, setMounted] = useState(false);
+  const [user, setUser] = useState(null);
+  const [authChecked, setAuthChecked] = useState(false);
 
-  useEffect(() => { setMounted(true); }, []);
+  useEffect(() => {
+    setMounted(true);
+    supabase.auth.getSession().then(({ data }) => { setUser(data.session?.user || null); setAuthChecked(true); });
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => setUser(session?.user || null));
+    return () => sub.subscription.unsubscribe();
+  }, []);
 
   const handleSelectSpecialist = (id) => {
     setSpecialist(id);
@@ -406,10 +491,15 @@ export default function DocMate() {
       const res = await fetch("/api/diagnose", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ symptoms, specialist })
+        body: JSON.stringify({ symptoms, specialist, userId: user?.id })
       });
       const data = await res.json();
       if (data.error) throw new Error(data.error);
+      if (data.outOfScope) {
+        setError(`⚕️ ${data.message}`);
+        setLoading(false);
+        return;
+      }
       setReport(data);
       setScreen("report");
     } catch (e) {
@@ -417,7 +507,13 @@ export default function DocMate() {
     } finally { setLoading(false); }
   };
 
-  if (!mounted) return null;
+  if (!mounted || !authChecked) return null;
+  if (!user) return (
+    <div style={{ background: "#f0f4f8", fontFamily: "'Lora', Georgia, serif" }}>
+      <style suppressHydrationWarning>{`@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Lora&display=swap');`}</style>
+      <Auth onAuth={setUser} />
+    </div>
+  );
 
   return (
     <>
@@ -454,7 +550,11 @@ export default function DocMate() {
             style={{ fontSize: "24px", fontWeight: "700", fontFamily: "'Playfair Display', serif", letterSpacing: "-0.5px", cursor: "pointer" }}>
             <span style={{ color: "#1a5276" }}>Doc</span><span style={{ color: "#0A0A0A" }}>Mate</span>
           </span>
-          <span style={{ fontSize: "10px", letterSpacing: "4px", color: "#AAAAAA", fontFamily: "monospace" }}>AI MEDICAL ASSISTANT</span>
+          <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+            <span style={{ fontSize: "10px", letterSpacing: "4px", color: "#AAAAAA", fontFamily: "monospace" }}>AI MEDICAL ASSISTANT</span>
+            <button onClick={() => setScreen("history")} style={{ background: "transparent", border: "1px solid #DDD", color: "#1a5276", borderRadius: "6px", padding: "5px 10px", fontSize: "10px", fontFamily: "monospace", cursor: "pointer" }}>MY SESSIONS</button>
+            <button onClick={() => supabase.auth.signOut()} style={{ background: "transparent", border: "1px solid #DDD", color: "#888", borderRadius: "6px", padding: "5px 10px", fontSize: "10px", fontFamily: "monospace", cursor: "pointer" }}>LOGOUT</button>
+          </div>
         </div>
 
         {/* Landing */}
@@ -499,13 +599,14 @@ export default function DocMate() {
         {/* Specialist Selection */}
         {screen === "select" && <SpecialistSelection onSelect={handleSelectSpecialist} />}
 
-        {/* Symptom Input */}
         {screen === "symptoms" && (
           <SymptomInput
             specialist={specialist}
             onSubmit={handleSubmitSymptoms}
-            onBack={() => setScreen("select")}
+            onBack={() => { setScreen("select"); setError(""); }}
             loading={loading}
+            error={error}
+            onClearError={() => { setError(""); setScreen("select"); }}
           />
         )}
 
@@ -536,7 +637,12 @@ export default function DocMate() {
         )}
 
         {/* Therapist */}
-        {screen === "therapist" && <TherapistChat onBack={() => { setScreen("select"); setSpecialist(null); }} />}
+        {screen === "therapist" && <TherapistChat onBack={() => { setScreen("select"); setSpecialist(null); }} userId={user?.id} />}
+
+        {screen === "history" && (
+          <HistoryScreen userId={user?.id} onBack={() => setScreen("landing")}
+            onOpenReport={(c) => { setReport(c.report); setSpecialist(c.specialist); setScreen("report"); }} />
+        )}
 
       </div>
     </>
